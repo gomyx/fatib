@@ -1,0 +1,4 @@
+[project]
+name = "fatib"
+version = "0.1.0"
+description = "fatib - float special for TOML files, in Python"
