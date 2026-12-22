@@ -1,102 +1,66 @@
 # fatib
 
-I wrote fatib after the third time float special in TOML files broke a release; it is one Python file.
+YAML pitfall detection tool: fatib finds values in a YAML document that will be read as a different type from the one you meant.
 
-fatib - float special for TOML files, in Python
+## Famous surprises
 
-## More docs
+The country code for Norway becomes false, a version written as 3.10 becomes the number 3.1 and a time like 22:30 can turn into 1350. None of these is a parse error, so validation passes and the wrong value travels downstream.
 
-- [Usage](./USAGE.md)
-- [Design](./DESIGN.md)
-
-## Running it
+## Usage
 
 ```sh
-python -m fatib sample.toml
+fatib values.yaml
+fatib --spec 1.1 --format json charts/
 ```
 
-From code:
+Directories are searched for `.yml` and `.yaml` files.
 
-```python
-from main import run
+## Why the specification version matters
 
-code = run(["--write", "sample.toml"])
-raise SystemExit(code)
-```
+YAML 1.1 treats yes, no, on and off as booleans and reads leading zeros as octal. YAML 1.2 dropped most of that, but many widely used libraries still implement 1.1. The same file therefore means different things to two programs in one pipeline. By default fatib reports anything whose meaning differs between the two, and `--spec` narrows it to one.
 
-Exit codes: 0 clean, 1 findings, 2 unreadable input.
+## What is flagged
 
-## Motivation
+| Rule | Example | Read as |
+|---|---|---|
+| bool-word | `country: NO` | false |
+| float-version | `python: 3.10` | 3.1 |
+| sexagesimal | `at: 22:30` | 1350 |
+| octal | `mode: 0755` | 493 |
+| null-word | `name: Null` | nothing |
 
-The short version: arrays of tables ([[x]]) and plain arrays look similar but behave differently. Also, local date-times carry no offset and are easy to misread as UTC.
+## Structural traps
 
-## Getting it
+Duplicate keys are reported with both line numbers, since most parsers keep the last and discard the first without comment. Tabs used for indentation, anchors that are defined and never referenced and merge keys that override an explicit entry are also listed.
 
-```sh
-pip install git+https://github.com/gomyx/fatib
-```
+## Fixing
 
-Single file, standard library only. Works on Python 3.10 or newer.
+The safe fix is almost always to add quotes. `--fix` quotes flagged scalars in place while preserving comments, ordering and existing style, because it edits the specific byte ranges and leaves the rest of the document alone. It will not quote a value in a position where your schema clearly expects a boolean or a number if you supply that schema with `--schema`.
 
-## What it catches
+## Suppressing
 
-- Integers are 64-bit, so larger values must be strings.
-- Inline tables cannot span multiple lines in TOML 1.0.
-- A table cannot be defined twice, even with the same keys.
+A trailing comment `# fatib: ok` accepts a line. Project wide exclusions go in `.wiklomrc`.
 
-## Flags
+## Exit status
 
-| Option | Effect |
-|---|---|
-| `-` | read from stdin |
-| `--format ndjson` | one JSON object per finding |
-| `--limit N` | inspect at most N tables |
+It returns 0 with no findings, 1 with findings and 2 when a document cannot be parsed at all, in which case the parser's own message and position are passed through.
 
-## Known gaps
+## Templated files
 
-Speed is secondary to correct, repeatable results.
+Documents containing template braces are not valid YAML until rendered, so fatib skips files it cannot parse only when `--skip-templates` is given and otherwise reports them. Checking the rendered output is more reliable than checking the template.
 
-## Questions
+## Anchors and expansion
 
-**Does it work in pipelines?**
-That is the main use. Check the exit code, or parse the ndjson.
+A few lines of nested aliases can expand into billions of elements in a careless loader. fatib counts the expanded size without building it and reports documents above a threshold, which is worth enabling wherever configuration arrives from users.
 
-**Will it modify my TOML files?**
-No. `--write` creates a separate file and leaves the original alone.
+## Multi document streams
 
-**Why one file?**
-So it can be vendored into a repo and reviewed in a few minutes.
+Files separated by `---` are checked document by document, and line numbers refer to the file as a whole. A stray separator at the end creates an empty document that some tools treat as null and apply as such, and it is mentioned.
 
-**Is the ordering deterministic?**
-Findings are ordered by position, then by rule name.
+## Adopting it on an old repository
 
+The first run on a large codebase may report hundreds of lines. `--baseline` records the current findings and later runs report only new ones, so the check can be switched on today and the backlog cleaned up at leisure.
 
-## Helping out
+## Installing
 
-Bug reports with a tiny reproducing table get fixed first.
-
-## Notes on TOML files
-
-Arrays of tables ([[x]]) and plain arrays look similar but behave differently. Local date-times carry no offset and are easy to misread as UTC. Integers are 64-bit, so larger values must be strings. Inline tables cannot span multiple lines in TOML 1.0. A table cannot be defined twice, even with the same keys. Dotted keys and table headers can define the same table in conflicting ways.
-
-## Sample output
-
-```
-fatib [repair] table #1: arrays of tables ([[x]]) and plain arrays look similar but b
-fatib [repair] table #2: local date-times carry no offset and are easy to misread as 
-fatib [pass] table #3: integers are 64-bit, so larger values must be strings
-fatib [note] table #4: inline tables cannot span multiple lines in TOML 1.0
-fatib [repair] table #5: a table cannot be defined twice, even with the same keys
-```
-
-## Tests
-
-Each rule has a fixture under tests/ and an expected report; the runner diffs them exactly. A fixed bug gets a new fixture.
-
-## Choices made
-
-Output is ordered and reproducible. Flags only, no config file. Ambiguity is reported, never guessed.
-
-## History
-
-- v0.1.0: initial tagged release.
+It is a small Python package with a single parsing dependency, and it reads files locally without contacting any service.
